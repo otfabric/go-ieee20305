@@ -202,7 +202,13 @@ func abandonServer(t *testing.T, c abandonCase, h *heldCode) (*Server, func()) {
 	}
 	ctx := context.Background()
 	if c.writer {
-		return s, func() { activeEvent(t, s, 1) }
+		// The writer runs the code as the event is created: code that
+		// closes the server may close it before Create returns.
+		return s, func() {
+			if _, err := createActiveEvent(s, 1); err != nil && !errors.Is(err, ieee20305.ErrClosed) {
+				t.Fatal(err)
+			}
+		}
 	}
 	ed, err := s.Admin().ProvisionDevice(ctx, DeviceSpec{LFDI: testLFDI})
 	if err != nil {
@@ -229,25 +235,30 @@ func abandonServer(t *testing.T, c abandonCase, h *heldCode) (*Server, func()) {
 // event writer makes Active, with an mRID of i, and returns its href.
 func activeEvent(t *testing.T, s *Server, i int) string {
 	t.Helper()
-	ctx := context.Background()
-	a := s.Admin()
-	if _, err := a.Get(ctx, "/derp"); err != nil {
-		if err := a.Root(ctx, "DERProgramList", "/derp", &ieee20305.DERProgramList{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	prog, err := a.Create(ctx, "/derp", &ieee20305.DERProgram{}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &ieee20305.DERControl{}
-	c.MRID = ieee20305.MRIDType{byte(i >> 8), byte(i)}
-	c.Interval = ieee20305.DateTimeInterval{Start: ieee20305.TimeType(a.Now().Add(-time.Second).Unix()), Duration: 3600}
-	href, err := a.Create(ctx, prog+"/derc", c, "")
+	href, err := createActiveEvent(s, i)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return href
+}
+
+// createActiveEvent is activeEvent, returning its error.
+func createActiveEvent(s *Server, i int) (string, error) {
+	ctx := context.Background()
+	a := s.Admin()
+	if _, err := a.Get(ctx, "/derp"); err != nil {
+		if err := a.Root(ctx, "DERProgramList", "/derp", &ieee20305.DERProgramList{}); err != nil {
+			return "", err
+		}
+	}
+	prog, err := a.Create(ctx, "/derp", &ieee20305.DERProgram{}, "")
+	if err != nil {
+		return "", err
+	}
+	c := &ieee20305.DERControl{}
+	c.MRID = ieee20305.MRIDType{byte(i >> 8), byte(i)}
+	c.Interval = ieee20305.DateTimeInterval{Start: ieee20305.TimeType(a.Now().Add(-time.Second).Unix()), Duration: 3600}
+	return a.Create(ctx, prog+"/derc", c, "")
 }
 
 // C1, C11. Each piece of application code held on a goroutine of the
