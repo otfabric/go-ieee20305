@@ -201,6 +201,45 @@ func TestRunDoesNotWaitForHeldReadings(t *testing.T) {
 	})
 }
 
+// C11. The metering sleeps between posts as library code: Run, whose
+// context ends while it sleeps, ends it, and leaves nothing running.
+func TestRunEndsTheMeteringWhileItSleeps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeDocs()
+		f.location("POST /mup", "/mup/1")
+		var reads atomic.Int32
+		a := newBubbleAgent(t, f, Config{
+			MirrorUsagePoint: &ieee20305.MirrorUsagePoint{},
+			PostRate:         time.Hour,
+			Readings: func(context.Context) ([]ieee20305.MirrorMeterReading, error) {
+				reads.Add(1)
+				return nil, nil
+			},
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- a.Run(ctx) }()
+		synctest.Wait()
+		if n := reads.Load(); n != 1 {
+			t.Fatalf("Readings called %d times before the first sleep, want 1", n)
+		}
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Logf("Run = %v", err)
+		default:
+			t.Fatal("Run did not return once its context ended")
+		}
+		if n := a.AbandonedCallbacks(); n != 0 {
+			t.Errorf("AbandonedCallbacks = %d with the metering asleep, want 0", n)
+		}
+		if n := reads.Load(); n != 1 {
+			t.Errorf("Readings called %d times, want 1", n)
+		}
+	})
+}
+
 // C4. A handler that calls Close returns from it at once, and so does a
 // handler that waits for a Close it started on another goroutine.
 func TestCloseFromAHandlerDoesNotWaitForIt(t *testing.T) {

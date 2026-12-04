@@ -2,7 +2,10 @@
 
 package track
 
-import "testing"
+import (
+	"testing"
+	"testing/synctest"
+)
 
 // The calls of a goroutine are idempotent: Enter on a goroutine in
 // application code, Leave on one in library code, and any call after End
@@ -44,4 +47,39 @@ func TestGoroutineCounts(t *testing.T) {
 	b.End()
 	check(0, 0)
 	g.WaitLibrary()
+}
+
+// WaitLibrary waits while a goroutine runs library code, and returns once
+// it enters application code or ends.
+func TestWaitLibraryWaits(t *testing.T) {
+	for _, how := range []string{"Enter", "End"} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var g Goroutines
+				a := g.Start()
+				waited := make(chan struct{})
+				go func() {
+					g.WaitLibrary()
+					close(waited)
+				}()
+				synctest.Wait()
+				select {
+				case <-waited:
+					t.Fatal("WaitLibrary returned while a goroutine runs library code")
+				default:
+				}
+				if how == "Enter" {
+					a.Enter()
+				} else {
+					a.End()
+				}
+				synctest.Wait()
+				select {
+				case <-waited:
+				default:
+					t.Fatalf("WaitLibrary still waits after %s", how)
+				}
+			})
+		})
+	}
 }
