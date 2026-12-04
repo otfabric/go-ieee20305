@@ -102,7 +102,7 @@ Each test below fails on v0.11.0's code, by mutant or on its sources, as noted. 
 - `server/events_observer_internal_test.go`:
   - C1, C8: `TestABlockedEventMetricsHoldsNoStatusWrite`. With `EventMetrics` held, 296 further events become Active, 40 transitions are dropped and counted, and none is told after `Close`. With `EventMetrics` called before the write on the writer, as in v0.11.0, it fails ("the writer waits for it").
   - C6: `TestHeldStatusWritesWaitOnePerEvent`.
-  - C10: `TestEventObserverContainsApplicationCode`, `TestEventWriterGoexit`; `TestEventWriterLogsAFailedWrite`.
+  - C10: `TestEventObserverContainsApplicationCode`, `TestEventWriterGoexit`; `TestEventWriterLogsAFailedWrite`, `TestEventWriterWithoutEventMetrics`.
 - `server/faults_internal_test.go`: C7: `TestFlowPolicyAnswerAfterTheRequestEnded`. On v0.11.0's `metering.go` the answer is stored.
 - `agent/abandon_test.go` (over an in-memory transport):
   - C1, C11: `TestCloseAbandonsAHeldHandler` (a handler, `Metrics.OnEvent`; no Response after `Close`) and `TestRunDoesNotWaitForHeldReadings`.

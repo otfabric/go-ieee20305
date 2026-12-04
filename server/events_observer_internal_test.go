@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	ieee20305 "github.com/otfabric/go-ieee20305"
 	"github.com/otfabric/go-ieee20305/schedule"
@@ -280,6 +281,35 @@ func TestEventWriterLogsAFailedWrite(t *testing.T) {
 		}
 		if n := calls.Load(); n != 1 {
 			t.Errorf("EventMetrics told of %d transitions, want 1", n)
+		}
+	})
+}
+
+// requestMetrics is a Metrics that is no EventMetrics.
+type requestMetrics struct{}
+
+func (requestMetrics) OnRequest(string)                              {}
+func (requestMetrics) OnResponse(string, string, int, time.Duration) {}
+
+// With Metrics that are no EventMetrics there is no observer: the writer
+// writes the status and queues nothing, and nothing is dropped.
+func TestEventWriterWithoutEventMetrics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, err := New(Config{Metrics: requestMetrics{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		if s.events.observed != nil {
+			t.Fatal("an observer queue without EventMetrics")
+		}
+		href := activeEvent(t, s, 1)
+		synctest.Wait()
+		if !active(t, s, href) {
+			t.Error("the event is not Active")
+		}
+		if n := s.Stats().DroppedEventTransitions; n != 0 {
+			t.Errorf("DroppedEventTransitions = %d, want 0", n)
 		}
 	})
 }
