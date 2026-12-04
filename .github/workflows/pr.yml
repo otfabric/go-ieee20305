@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   changes:
-    uses: otfabric/.github/.github/workflows/pr-changes.yml@v3.8.0
+    uses: otfabric/.github/.github/workflows/pr-changes.yml@361efddd420a4d8fa83d640ea786f5a093be985d
 
   ci:
     needs: changes
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: otfabric/.github/actions/required-gate@v3.8.0
+      - uses: otfabric/.github/actions/required-gate@361efddd420a4d8fa83d640ea786f5a093be985d
         with:
           needs: ${{ toJSON(needs) }}
           required: changes docs
