@@ -261,3 +261,90 @@ func TestNotificationShareReleased(t *testing.T) {
 		}
 	})
 }
+
+// slowReceivers is the Transport of receivers that ignore the context of
+// their request: a POST to "held.example" waits until open is closed,
+// whatever its context; it records the time left to the request's
+// deadline when it arrives. Any other is answered 201 and recorded.
+type slowReceivers struct {
+	open chan struct{}
+	left chan time.Duration
+	got  chan string
+}
+
+func (l *slowReceivers) RoundTrip(r *http.Request) (*http.Response, error) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	_ = r.Body.Close()
+	if r.URL.Host == "held.example" {
+		d, ok := r.Context().Deadline()
+		if !ok {
+			d = time.Time{}
+		}
+		l.left <- time.Until(d)
+		<-l.open
+	} else {
+		l.got <- r.URL.String()
+	}
+	return &http.Response{StatusCode: http.StatusCreated, Body: http.NoBody, Request: r}, nil
+}
+
+// C11, C5: receivers that hold every slot of the server and ignore the
+// context of their requests do not extend Close. Each attempt has the
+// notifier's timeout of one attempt as its deadline; Close returns at once,
+// counts the held attempts as abandoned, and the attempt that waited for a
+// slot posts nothing, during Close or after it, even once the held ones
+// return and give their slots back.
+func TestCloseWithSlowReceiversHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rcv := &slowReceivers{open: make(chan struct{}), left: make(chan time.Duration, 8), got: make(chan string, 8)}
+		s, err := New(Config{NotificationClient: &http.Client{Transport: rcv}, NotificationWorkers: 4,
+			NotificationURIAllowed: func(*url.URL) bool { return true }, NotificationRetry: ieee20305.NoRetry()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := &shareHarness{s: s, eds: map[security.LFDI]string{}}
+		lfdis := []security.LFDI{{1}, {2}, {3}, {4}, {5}}
+		for _, l := range lfdis {
+			ed, err := s.Admin().ProvisionDevice(context.Background(), DeviceSpec{LFDI: l})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.eds[l] = ed
+		}
+		for _, l := range lfdis[:4] {
+			h.subscribe(t, l, 1, "held.example")
+			h.change(t, l)
+		}
+		synctest.Wait()
+		if n := len(rcv.left); n != 4 {
+			t.Fatalf("%d attempts held, want 4", n)
+		}
+		for range 4 {
+			if d := <-rcv.left; d != s.notifier.timeout {
+				t.Errorf("an attempt's deadline is %v away, want the timeout of one attempt, %v", d, s.notifier.timeout)
+			}
+		}
+		h.subscribe(t, lfdis[4], 1, "device.example")
+		h.change(t, lfdis[4])
+		synctest.Wait() // it waits for a slot of the server
+		start := time.Now()
+		if err := s.Close(); err != nil {
+			t.Errorf("Close = %v", err)
+		}
+		if d := time.Since(start); d != 0 {
+			t.Errorf("Close took %v with the receivers held", d)
+		}
+		synctest.Wait()
+		if n := s.AbandonedCallbacks(); n != 4 {
+			t.Errorf("AbandonedCallbacks = %d with the receivers held after Close, want 4", n)
+		}
+		close(rcv.open)
+		synctest.Wait()
+		if n := len(rcv.got); n != 0 {
+			t.Errorf("%d notifications posted after Close", n)
+		}
+		if n := s.AbandonedCallbacks(); n != 0 {
+			t.Errorf("AbandonedCallbacks = %d once the receivers returned, want 0", n)
+		}
+	})
+}

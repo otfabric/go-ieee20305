@@ -110,7 +110,7 @@ Each test below fails on v0.11.0's code, by mutant or on its sources, as noted. 
   - Under the mutant above all of them fail.
 - `client/notify_turn_test.go`: C1: `TestNotificationWaitsForItsTurnWithinItsRequest`; C2: `TestHandleMayPostToItsOwnHandler`. Both block on v0.11.0's `client/notify.go`.
 - `internal/track`: `TestGoroutineCounts`. `server`: `TestNotificationURIAllowedTwice`.
-- C7, C11: `TestAcquireAfterClose` (a slot taken after `Close` starts nothing). Without the check it fails ("acquire after Close = <nil>"); `TestNotificationSlotWaitBounded`, which failed 26 times in 600 runs on v0.11.0 under `-race` with coverage ("delivered 1"), passes 600 of 600.
+- C7, C11: `TestAcquireAfterClose` (a slot taken after `Close` starts nothing). Without the check it fails ("acquire after Close = <nil>"); `TestNotificationSlotWaitBounded`, which failed 26 times in 600 runs on v0.11.0 under `-race` with coverage ("delivered 1"), passes 600 of 600. C5, C11: `TestCloseWithSlowReceiversHeld`: receivers that hold every slot and ignore the context of their requests get the timeout of one attempt as their deadline; `Close` returns at once, counts them, and the attempt that waited for a slot posts nothing. With `Close` waiting for every goroutine it does not return.
 - `TestCloseWaitsForHandler` and `TestServerCloseWaitsForMetrics` are replaced by `TestCloseDoesNotWaitForHandler` and `TestServerCloseDoesNotWaitForMetrics`. `TestEventWriterContainsApplicationPanics` covers the `Store` only: the `Profile` is no longer called on the writer. `TestEventMetricsGoexit`, `TestServerMetricsDoNotReturnNormally` and the e2e `observe` test wait for `EventMetrics`, which is now told after the write.
 
 ---
