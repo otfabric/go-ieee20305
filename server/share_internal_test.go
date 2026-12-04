@@ -194,6 +194,28 @@ func TestNotificationSlotWaitBounded(t *testing.T) {
 	})
 }
 
+// C7, C11: a slot taken once Close has ended the notifier's context, as
+// when a delivery that Close ended gives its slot back before the context
+// of the attempt waiting for it has ended, starts nothing: the slots are
+// given back and the attempt fails with the notifier's error.
+func TestAcquireAfterClose(t *testing.T) {
+	h := newShareHarness(t, ieee20305.NoRetry())
+	_ = h.s.Close()
+	release, err := h.s.notifier.acquire(context.Background(), "owner")
+	if !errors.Is(err, context.Canceled) || release != nil {
+		t.Fatalf("acquire after Close = %v", err)
+	}
+	if n := len(h.s.notifier.sem); n != 0 {
+		t.Errorf("%d slots of the server held, want 0", n)
+	}
+	h.s.notifier.sharesMu.Lock()
+	left := len(h.s.notifier.shares)
+	h.s.notifier.sharesMu.Unlock()
+	if left != 0 {
+		t.Errorf("%d owners hold a share, want 0", left)
+	}
+}
+
 // C11: an attempt that waits for a slot of its owner's share ends with
 // its subscription: Close ends it at once, with the delivery that holds the
 // share, and nothing is counted as a slot timeout.

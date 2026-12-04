@@ -81,6 +81,7 @@ ieee20305ctl and ieee20305-interop's own adapter set no `EventMetrics`, call `Cl
 
 - client: the `NotificationHandler` held a mutex of the subscription while `handle` ran, so every further notification of that subscription waited on it, past the end of its request; a `handle` that posted to its own handler never returned. Now a notification waits for its subscription's turn only as long as its request lasts, and is then answered 503 (`NotificationEnded`). The notifications of a subscription are still handled one at a time.
 - server: a `FlowPolicy` answer that came after its request's context ended was stored. It is now not stored, and the request ends with the context's error.
+- server: an attempt to deliver a notification that waited for a slot of the server could take the slot a delivery gave back as `Close` ended it, and post its notification while `Close` ran. It now fails with the context's error and posts nothing.
 
 ### Documentation
 
@@ -109,6 +110,7 @@ Each test below fails on v0.11.0's code, by mutant or on its sources, as noted. 
   - Under the mutant above all of them fail.
 - `client/notify_turn_test.go`: C1: `TestNotificationWaitsForItsTurnWithinItsRequest`; C2: `TestHandleMayPostToItsOwnHandler`. Both block on v0.11.0's `client/notify.go`.
 - `internal/track`: `TestGoroutineCounts`. `server`: `TestNotificationURIAllowedTwice`.
+- C7, C11: `TestAcquireAfterClose` (a slot taken after `Close` starts nothing). Without the check it fails ("acquire after Close = <nil>"); `TestNotificationSlotWaitBounded`, which failed 26 times in 600 runs on v0.11.0 under `-race` with coverage ("delivered 1"), passes 600 of 600.
 - `TestCloseWaitsForHandler` and `TestServerCloseWaitsForMetrics` are replaced by `TestCloseDoesNotWaitForHandler` and `TestServerCloseDoesNotWaitForMetrics`. `TestEventWriterContainsApplicationPanics` covers the `Store` only: the `Profile` is no longer called on the writer. `TestEventMetricsGoexit`, `TestServerMetricsDoNotReturnNormally` and the e2e `observe` test wait for `EventMetrics`, which is now told after the write.
 
 ---

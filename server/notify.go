@@ -626,7 +626,8 @@ func (n *notifier) shareKey(owner string) string { return n.s.budgetOf(owner) }
 // slots at once, so that the deliveries of one device, or of the devices
 // of one aggregator, never take every slot of the server. It waits for
 // both for at most n.slotWait, and fails with errNoSlot after that, or
-// with the error of ctx when ctx ends first.
+// with the error of ctx when ctx ends first, or with that of the
+// notifier's context once the server is closed.
 func (n *notifier) acquire(ctx context.Context, owner string) (release func(), err error) {
 	n.sharesMu.Lock()
 	o := n.shares[owner]
@@ -667,11 +668,18 @@ func (n *notifier) acquire(ctx context.Context, owner string) (release func(), e
 		n.slotTimeouts.Add(1)
 		return nil, errNoSlot
 	}
-	return func() {
+	release = func() {
 		<-n.sem
 		<-o.sem
 		leave()
-	}, nil
+	}
+	// Close ends the notifier's context before those of the deliveries: a
+	// slot that a delivery gave back as Close ended it starts no other.
+	if err := n.ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 // loadSubscriptions indexes the subscriptions of the store, after a
