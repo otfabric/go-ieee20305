@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -239,6 +240,46 @@ func TestEventWriterGoexit(t *testing.T) {
 		}
 		if n := s.AbandonedCallbacks(); n != 0 {
 			t.Errorf("AbandonedCallbacks = %d after Close, want 0", n)
+		}
+	})
+}
+
+// failingStore fails every Put on the writer.
+type failingStore struct{ Store }
+
+func (s failingStore) Put(ctx context.Context, n *Node) error {
+	if onWriter(0) {
+		return errors.New("the store is full")
+	}
+	return s.Store.Put(ctx, n)
+}
+
+// A status write that the Store fails is logged at Error level, and the
+// transition is still told to EventMetrics: it was the writer's to make.
+func TestEventWriterLogsAFailedWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := containLog{errs: make(chan string, 16)}
+		var calls atomic.Int32
+		s, err := New(Config{Store: failingStore{NewMemStore(nil)}, Logger: log, Metrics: &panickingEventMetrics{calls: &calls}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		href := activeEvent(t, s, 1)
+		synctest.Wait()
+		select {
+		case entry := <-log.errs:
+			if !strings.Contains(entry, "updating the status of event") || !strings.Contains(entry, "the store is full") {
+				t.Errorf("logged %q", entry)
+			}
+		default:
+			t.Error("the failed write was not logged")
+		}
+		if active(t, s, href) {
+			t.Error("the event is Active although its write failed")
+		}
+		if n := calls.Load(); n != 1 {
+			t.Errorf("EventMetrics told of %d transitions, want 1", n)
 		}
 	})
 }
