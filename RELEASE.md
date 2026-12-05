@@ -24,14 +24,6 @@ against the list subscriptions reads no store. The status of each event
 is written on a goroutine of its own, bounded to 30 s: a write held in
 the `Store` holds its event only.
 
-### Security
-
-- GHSA-f27f-74xc-g8m4: one device's requests could hold the requests of
-  other devices to the same list (MirrorUsagePoints, Responses), or those
-  of the other devices the server has no record of, for as long as a
-  `Store` call of its own lasted or its payload took to store, and every
-  change read the members of every subscribed list. Fixed.
-
 ### Breaking
 
 gorelease against v0.15.0 reports one compatible addition (`Stats.EventStatusWriteTimeouts`). Five behaviours change:
