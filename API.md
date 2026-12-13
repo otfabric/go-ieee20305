@@ -437,6 +437,8 @@ func NewHTTPClient(device tls.Certificate, roots *x509.CertPool, o Options) *htt
 func NewListener(inner net.Listener, server tls.Certificate, clientCAs *x509.CertPool, o Options) (net.Listener, error)
 func ConfigureServer(s *http.Server)
 func PeerCertificates(r *http.Request) ([]*x509.Certificate, error) // for server.Config
+func AbandonedCallbacks(nl net.Listener) int                    // after Close: goroutines still in application code
+func DroppedLogRecords(nl net.Listener) (security, other uint64) // log records the Logger did not keep up with
 type Options struct {
 	AllowGCM         bool // offer AES-128-GCM after CCM_8
 	HandshakeTimeout time.Duration
