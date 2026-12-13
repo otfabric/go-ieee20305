@@ -53,8 +53,14 @@ closes the connection whatever the peer does. A panic in a method of a
 connection, or `runtime.Goexit` in one, ends that connection only, and is
 logged. The `Logger` is called on a goroutine of the listener's own, after
 the connection is closed: no connection waits for it. When it does not keep
-up, an entry that finds 64 waiting is dropped, and the number dropped is
-logged after the next entry; an entry whose call panics is lost.
+up, an entry that finds no place among the 64 is dropped, and the numbers
+dropped are logged after the next entry; an entry whose call panics is
+lost. 16 of the 64 places are kept for the entries of the connections the
+listener refused and the handshakes that failed: the other entries (a
+method of a connection that did not return normally) take 48 at most, so
+that they cannot take the room of those. `tlsccm.DroppedLogRecords(l)`
+returns the entries dropped, those of refusals and failed handshakes
+apart (since v0.8.0).
 
 `Close` closes the inner listener and the connections in their handshake,
 and waits at most a second for them and the listener's goroutines, then at

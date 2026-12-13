@@ -113,6 +113,7 @@ What a limit leaves out is counted where it happens, and read on demand:
 | `Client.AbandonedCallbacks()`, `Client.AbandonedTotal()` | the calls of a `RetryPolicy` of the application the client stopped waiting for after 1 s (or at the end of the call's context): those still running, and all of them; the request was not sent again |
 | `NotificationHandler.BusyAnswers()` | the notifications answered 503 at once because another of their subscription was being handled |
 | `Advertisement.WriteErrors()`, `Advertisement.DroppedLogRecords()` | the packets the transport did not write (logged one record at a time, with the count so far); the log records dropped because 16 already waited for the `Logger` |
+| `tlsccm.DroppedLogRecords(l)` | the log records of a listener of `tlsccm.NewListener` dropped because its `Logger` did not keep up: those of the connections it refused and the handshakes that failed, and the others apart (16 of its 64 places are kept for the first) |
 | `discovery.BrowseDroppedLogRecords()` | the log records of every `Browse` dropped because 16 already waited for its `Logger`, or because its browsing had ended |
 | `Server.Stats()` | `RefusedResources`: the resources clients were refused beyond `Config.MaxDeviceResources`. `TrimmedResources`: the items of lists clients post to that the server deleted to keep `Config.MaxListItems`. `RefusedNotificationURIs`: the notificationURIs `Config.NotificationURIAllowed` refused, at a POST or PUT and before deliveries. `NotificationSlotTimeouts`: the attempts to deliver a notification that found no slot within 30 s, of their owner's share or of `Config.NotificationWorkers`. `EventStatusWriteTimeouts`: the writes of an event's status that did not finish within 30 s. `DroppedEventTransitions`: the transitions `EventMetrics` was not told of, beyond its queue of 256 or discarded by `Close`. `DiscardedStatusWrites`: the event status writes `Close` discarded. `DiscardedNotifications`: the subscriptions whose notification `Close` cut short. `WithheldNotifications`: the notifications not sent because the owner of the subscription is a device the server has no record of |
 
@@ -158,6 +159,26 @@ status of each Response. A handler that failed gets no Response that says
 the device started or completed the event; one that returns an
 `*agent.ResponseError` gets a Response of its status.
 
+## Security-event capacity
+
+Where a queue of the library carries security-relevant facts together
+with ordinary observations, ordinary traffic cannot take the room those
+facts need (otfabric/engineering policy 1.11, OBS-R03). The queues the
+library owns, and what they carry:
+
+| Queue | Carries | Security-relevant facts |
+|---|---|---|
+| `tlsccm` listener: its `Logger` (64) | the connections it refused (over the 1024 places, or over the share of their source) and the handshakes that failed; a method of a connection that did not return normally | the refusals and the failed handshakes: 16 places are kept for them, the other records take 48 at most, and `tlsccm.DroppedLogRecords` counts the losses of each apart. A flood of refusals may take all 64, and drops the records beyond them, counted; nothing waits for the `Logger` |
+| `client.Client` observation goroutine (64) | `client.Metrics`, `client.AttemptMetrics`, the `Logger` | none: the outcome of a request, a failed verification of the server's certificate included, is the error the call returns, which no queue holds |
+| `agent.Agent` observation goroutine (64) | `Metrics.OnPoll`, `Metrics.OnResponse`, the `Logger` | none: `agent.Config.OnNotification` is called on the goroutine of the notification, as below |
+| `server` `EventMetrics` (256) | the transitions of events | none |
+| `discovery` `Advertise` and `Browse` (16 each) | the `Logger` | none: DNS-SD is not authenticated, and its records admit nobody |
+
+The facts of the server and of the notification handler
+(`OnAuthorization`, `OnRequestDone`, `OnResponse`, `OnNotification`) go
+through no queue: each is called on the goroutine of the request it
+reports, and the [Callbacks](#callbacks) say what waits while it runs.
+
 ## Callbacks
 
 The library calls code of the application on goroutines of its own. What
@@ -176,7 +197,7 @@ each may do:
 | `server.EventMetrics` | a goroutine of the server, after the state is written, in order | the next transitions wait in a queue of 256; beyond it they are dropped and counted (`Stats.DroppedEventTransitions`); the states are written all the same | yes: that `Close` does not wait for it |
 | `client.Metrics`, `client.AttemptMetrics` | the client's observation goroutine, with its `Logger` | nothing waits; calls beyond 64 waiting are dropped and counted (`Client.DroppedObservations`) | n/a |
 | `client.Config.RetryPolicy` (of the application) | a goroutine of its own | the call waits 1 s at most, and within its context; then the request is not sent again, and the call is abandoned and counted (`Client.AbandonedCallbacks`, `Client.AbandonedTotal`) | n/a |
-| `ieee20305.Logger` | any of them; for an `agent.Agent` and a `client.Client`, its observation goroutine; for `discovery.Advertise` and `discovery.Browse`, a goroutine of their own; for `tlsccm.NewListener`, a goroutine of the listener's own (see [tlsccm](tlsccm/README.md)) | what logs waits; an agent, a client, an advertisement, a browser and a `tlsccm` listener wait for nothing: a record that finds 64 (agent, client, listener) or 16 (advertisement, browser) waiting is dropped and counted (`Agent.DroppedObservations`, `Client.DroppedObservations`, `Advertisement.DroppedLogRecords`, `BrowseDroppedLogRecords`) | no |
+| `ieee20305.Logger` | any of them; for an `agent.Agent` and a `client.Client`, its observation goroutine; for `discovery.Advertise` and `discovery.Browse`, a goroutine of their own; for `tlsccm.NewListener`, a goroutine of the listener's own (see [tlsccm](tlsccm/README.md)) | what logs waits; an agent, a client, an advertisement, a browser and a `tlsccm` listener wait for nothing: a record that finds 64 (agent, client, listener) or 16 (advertisement, browser) waiting is dropped and counted (`Agent.DroppedObservations`, `Client.DroppedObservations`, `tlsccm.DroppedLogRecords`, `Advertisement.DroppedLogRecords`, `BrowseDroppedLogRecords`); of a listener's 64, 16 are kept for refusals and failed handshakes ([Security-event capacity](#security-event-capacity)) | no |
 
 A handler, a `Metrics` method or `Readings` that does not return normally
 is stopped where the library calls it. The library logs that at Error

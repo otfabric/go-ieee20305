@@ -333,31 +333,151 @@ func (l *lineLog) got() []string {
 	return append([]string(nil), l.lines...)
 }
 
-// The lane never waits: entries that find it full are dropped, counted,
-// and their number logged after the next entry.
+// The lane never waits: entries that find their places full are dropped,
+// counted, security entries apart, and their numbers logged after the next
+// entry. Other entries take at most logLaneSize-logLaneReserved places, so
+// that the reserved ones stay for security entries (OBS-R03: admission
+// and saturation).
 func TestLogLaneDrops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		log := &lineLog{gate: make(chan struct{})}
 		q := newLogLane(log)
-		q.warnf("first")
+		q.securityf("first")
 		synctest.Wait() // the lane waits in the Logger with "first"
-		for i := range logLaneSize + 3 {
+		others := logLaneSize - logLaneReserved
+		for i := range others + 3 {
 			q.warnf("entry %d", i)
 		}
-		if n := q.dropped.Load(); n != 3 {
-			t.Errorf("dropped %d", n)
+		for i := range logLaneReserved + 2 {
+			q.securityf("refused %d", i)
+		}
+		if d := q.drops(); d != (dropCounts{security: 2, other: 3}) {
+			t.Errorf("dropped %+v", d)
 		}
 		close(log.gate)
 		q.close()
 		got := log.got()
-		if len(got) != logLaneSize+2 || got[0] != "first" || got[1] != "3 entries were not logged: the Logger did not keep up" ||
-			got[2] != "entry 0" || got[len(got)-1] != fmt.Sprintf("entry %d", logLaneSize-1) {
-			t.Errorf("logged %d entries: %q ... %q", len(got), got[:min(3, len(got))], got[len(got)-1])
+		want := 2 + others + logLaneReserved
+		if len(got) != want || got[0] != "first" ||
+			got[1] != "5 entries were not logged: the Logger did not keep up (2 of refused connections and failed handshakes, 3 others)" ||
+			got[2] != "entry 0" || got[1+others] != fmt.Sprintf("entry %d", others-1) ||
+			got[2+others] != "refused 0" || got[len(got)-1] != fmt.Sprintf("refused %d", logLaneReserved-1) {
+			t.Errorf("logged %d entries, want %d: %q", len(got), want, got)
+		}
+		if n := q.ordinary.Load(); n != 0 {
+			t.Errorf("%d other entries still counted as queued", n)
 		}
 		if n := q.abandoned.Load(); n != 0 {
 			t.Errorf("abandoned %d", n)
 		}
 	})
+}
+
+// Security entries may take every place: a flood of them is bounded, and
+// counted apart; the other entries are then dropped and counted (OBS-R03:
+// flooding).
+func TestLogLaneSecurityFlood(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &lineLog{gate: make(chan struct{})}
+		q := newLogLane(log)
+		q.securityf("first")
+		synctest.Wait()
+		for i := range 10 * logLaneSize {
+			q.securityf("refused %d", i)
+		}
+		q.warnf("other")
+		if d := q.drops(); d != (dropCounts{security: 9 * logLaneSize, other: 1}) {
+			t.Errorf("dropped %+v", d)
+		}
+		close(log.gate)
+		q.close()
+		if got := log.got(); len(got) != 2+logLaneSize {
+			t.Errorf("logged %d entries", len(got))
+		}
+		if n := q.ordinary.Load(); n != 0 {
+			t.Errorf("%d other entries still counted as queued", n)
+		}
+	})
+}
+
+// A listener whose Logger is blocked and whose places for other entries
+// are taken still keeps the entries of the handshakes that fail, logs them
+// once the Logger returns and when it closes, and reports its losses apart
+// (DroppedLogRecords; OBS-R03: delivery and shutdown).
+func TestListenerSecurityEntriesReserved(t *testing.T) {
+	c := newTestCerts(t)
+	log := &gatedLog{entered: make(chan struct{}, 1), gate: make(chan struct{})}
+	l, addr, _ := listenWith(t, c, Options{Logger: log, HandshakeTimeout: stepWait})
+	if s, o := DroppedLogRecords(l); s != 0 || o != 0 {
+		t.Errorf("DroppedLogRecords %d, %d before any entry", s, o)
+	}
+	q := l.(*listener).log
+	q.warnf("first")
+	receive(t, log.entered, "first entry")
+	others := logLaneSize - logLaneReserved
+	for i := range others + 10 {
+		q.warnf("other %d", i)
+	}
+	for range 4 {
+		failHandshake(t, addr)
+	}
+	deadline := time.Now().Add(stepWait)
+	for len(q.entries) < others+4 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if s, o := DroppedLogRecords(l); s != 0 || o != 10 {
+		t.Errorf("DroppedLogRecords %d, %d; want 0, 10", s, o)
+	}
+	close(log.gate)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	failed := 0
+	for _, line := range log.got() {
+		if strings.HasPrefix(line, "TLS handshake error from ") {
+			failed++
+		}
+	}
+	if failed != 4 {
+		t.Errorf("%d handshake errors logged, want 4: %q", failed, log.got())
+	}
+	if s, o := DroppedLogRecords(&net.TCPListener{}); s != 0 || o != 0 {
+		t.Error("DroppedLogRecords of another listener")
+	}
+	nolog, _, _ := listenWith(t, c, Options{})
+	if s, o := DroppedLogRecords(nolog); s != 0 || o != 0 {
+		t.Error("DroppedLogRecords of a listener without a Logger")
+	}
+	_ = nolog.Close()
+}
+
+// gatedLog keeps its Warn entries; the first waits for gate, after it
+// says so on entered.
+type gatedLog struct {
+	mu      sync.Mutex
+	lines   []string
+	entered chan struct{}
+	gate    chan struct{}
+	once    sync.Once
+}
+
+func (*gatedLog) Debugf(string, ...any) {}
+func (*gatedLog) Infof(string, ...any)  {}
+func (*gatedLog) Errorf(string, ...any) {}
+func (l *gatedLog) Warnf(format string, args ...any) {
+	l.once.Do(func() {
+		l.entered <- struct{}{}
+		<-l.gate
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+func (l *gatedLog) got() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.lines...)
 }
 
 // A Logger that calls runtime.Goexit loses its entry; the lane goes on, on
@@ -403,5 +523,6 @@ func TestLogLaneCloseAbandons(t *testing.T) {
 	})
 	var none *logLane
 	none.warnf("nothing")
+	none.securityf("nothing")
 	none.close()
 }

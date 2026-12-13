@@ -307,7 +307,7 @@ func (l *listener) refuse(c net.Conn) {
 	if !l.call("net.Conn.RemoteAddr", func() { addr = raw.RemoteAddr() }) {
 		return
 	}
-	l.log.warnf("refused a connection from %s: %d connections are in their handshake or waiting for Accept", addrString(addr), cap(l.pending))
+	l.log.securityf("refused a connection from %s: %d connections are in their handshake or waiting for Accept", addrString(addr), cap(l.pending))
 	if testHookAddr != nil {
 		testHookAddr(addr)
 	}
@@ -457,7 +457,7 @@ func (l *listener) handshake(c net.Conn) {
 		l.refusedSource.Add(1)
 		l.closeConn(raw)
 		p.release()
-		l.log.warnf("refused a connection from %s: %d connections from %s are in their handshake or waiting for Accept", o.addr, l.share, o.src)
+		l.log.securityf("refused a connection from %s: %d connections from %s are in their handshake or waiting for Accept", o.addr, l.share, o.src)
 		return
 	}
 	if expired {
@@ -468,7 +468,7 @@ func (l *listener) handshake(c net.Conn) {
 		p.release()
 		// A handshake that Close cut short is not the peer's failure.
 		if l.ctx.Err() == nil {
-			l.log.warnf("TLS handshake error from %s: %v", o.addr, err.Error())
+			l.log.securityf("TLS handshake error from %s: %v", o.addr, err.Error())
 		}
 		return
 	}
@@ -706,6 +706,23 @@ func closeOf(name string, f func() error) (err error) {
 // timedOut is the error of a Close whose wait ran out.
 func (l *listener) timedOut() error {
 	return fmt.Errorf("%w: tlsccm: the inner listener or a connection did not return within %v of Close", ieee20305.ErrTimeout, closeWait)
+}
+
+// DroppedLogRecords returns the entries a listener of NewListener did not
+// give its Options.Logger because the Logger did not keep up, from
+// NewListener on: security entries (the connections it refused and the
+// handshakes that failed) and the others (a method of a connection that
+// did not return normally). Of the 64 entries a listener keeps for its
+// Logger, 16 are kept for security entries, so that the others cannot take
+// their room. It is 0, 0 for a listener without a Logger, and for any
+// other listener. Since v0.8.0.
+func DroppedLogRecords(nl net.Listener) (security, other uint64) {
+	l, ok := nl.(*listener)
+	if !ok || l.log == nil {
+		return 0, 0
+	}
+	d := l.log.drops()
+	return d.security, d.other
 }
 
 // AbandonedCallbacks returns, for a listener of NewListener that was

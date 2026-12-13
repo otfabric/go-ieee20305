@@ -6,6 +6,28 @@ section of the version below, up to the `---` that ends it, is the
 release's notes. The notes of tlsccm v0.1.0 to v0.4.1 are in the sections
 of the go-ieee20305 releases they came with ([../RELEASE.md](../RELEASE.md)).
 
+## v0.8.0
+
+**Date:** unreleased
+**Previous release:** v0.7.0
+
+Requires **Go 1.26.8+**, [go-ieee20305 v0.10.0](../RELEASE.md#v0100), `golang.org/x/crypto` v0.58.0. A listener keeps room for the log records of the connections it refuses and the handshakes that fail, and counts their losses apart (otfabric/engineering policy 1.11, OBS-R03). One function is added; no change to the existing API.
+
+### Added
+
+- `DroppedLogRecords(nl net.Listener) (security, other uint64)`: the log records a listener of `NewListener` dropped because its `Logger` did not keep up, those of refused connections and failed handshakes (security) apart from the others (a method of a connection that did not return normally).
+
+### Changed
+
+- **16 of the 64 places of a listener's log lane are kept for refusals and failed handshakes.** The other records take 48 at most: beyond them they are dropped and counted, even when the lane has room, so that a run of failing connection methods cannot take the room of the records a site audits. Refusals and failed handshakes may take all 64. Before, any record took any place, and one count covered all.
+- The record logged after records were dropped says how many of each: "N entries were not logged: the Logger did not keep up (S of refused connections and failed handshakes, O others)". Before: "N entries were not logged: the Logger did not keep up".
+
+### Tests
+
+- `TestLogLaneDrops` (admission and saturation: 48 other records queued and 3 dropped, then 16 security records queued and 2 dropped, with the Logger blocked; all logged in order once it returns, the counts apart), `TestLogLaneSecurityFlood` (security records take every place, bounded; an other record is dropped), `TestListenerSecurityEntriesReserved` (a listener whose Logger is blocked and whose 48 places for other records are taken still logs the four handshakes that fail, at Close; `DroppedLogRecords` 0 and 10, and 0, 0 for a listener without a Logger and for another listener).
+
+---
+
 ## v0.7.0
 
 **Date:** 2026-12-05
