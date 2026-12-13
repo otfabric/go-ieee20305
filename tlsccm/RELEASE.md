@@ -8,7 +8,7 @@ of the go-ieee20305 releases they came with ([../RELEASE.md](../RELEASE.md)).
 
 ## v0.8.0
 
-**Date:** unreleased
+**Date:** 2026-12-13
 **Previous release:** v0.7.0
 
 Requires **Go 1.26.8+**, [go-ieee20305 v0.10.0](../RELEASE.md#v0100), `golang.org/x/crypto` v0.58.0. A listener keeps room for the log records of the connections it refuses and the handshakes that fail, and counts their losses apart (otfabric/engineering policy 1.11, OBS-R03). One function is added; no change to the existing API.
