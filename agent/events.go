@@ -154,7 +154,7 @@ var eventSets = [functionSets]eventSet{
 			return f.TariffProfileListLink.Href
 		},
 		events: func(ctx context.Context, a *Agent, v any) ([]string, uint8, bool, error) {
-			p, ok := v.(*ieee20305.TariffProfile)
+			p, ok := tariffProfile(v)
 			if !ok || p.RateComponentListLink == nil {
 				return nil, 0, ok, nil
 			}
@@ -543,6 +543,23 @@ func (a *Agent) respond(ctx context.Context, set *eventSet, t schedule.Transitio
 	r.Subject, _ = field(ev, "MRID").(ieee20305.MRIDType)
 	r.EndDeviceLFDI = ieee20305.HexBinary160(a.cfg.Identity.LFDI[:])
 	return a.postResponse(ctx, pendingResponse{href: *replyTo, doc: doc, fs: set.fs, status: status})
+}
+
+// tariffProfile is the TariffProfile v is, or the one the document of a
+// profile embeds (the TariffProfile of CSIP-AUS).
+func tariffProfile(v any) (*ieee20305.TariffProfile, bool) {
+	if p, ok := v.(*ieee20305.TariffProfile); ok {
+		return p, p != nil
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+		return nil, false
+	}
+	f := rv.Elem().FieldByName("TariffProfile")
+	if !f.IsValid() || f.Type() != reflect.TypeFor[ieee20305.TariffProfile]() {
+		return nil, false
+	}
+	return f.Addr().Interface().(*ieee20305.TariffProfile), true
 }
 
 // field returns the field name of the struct v (through embedding), or nil
